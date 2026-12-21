@@ -13,10 +13,13 @@ class OnDeviceAssistantManager(
     private val speechRecognizer: SpeechRecognizerEngine,
     private val llmEngine: OfflineLlmEngine
 ) {
+
     private val _assistantOutput = MutableSharedFlow<String>(replay = 0)
     val assistantOutput = _assistantOutput.asSharedFlow()
 
     private var isRunning = false
+
+    private var isAuthorized = true // सुरक्षा फ़ीचर
 
     suspend fun initializeEngines(sttModelPath: String, llmModelPath: String) = withContext(Dispatchers.IO) {
         speechRecognizer.initialize(sttModelPath)
@@ -26,14 +29,25 @@ class OnDeviceAssistantManager(
 
     suspend fun processIncomingAudio(pcmFrame: ShortArray) {
         if (!isRunning) return
-        
+
         val completeUtterance = vadDetector.processFrame(pcmFrame) ?: return
-        
+
         val transcription = speechRecognizer.transcribe(completeUtterance)
-        if (transcription.isNotBlank() && transcription != "[Transcribed local audio]") {
-            val reply = llmEngine.generateResponse(transcription)
+
+        // आपातकालीन सुरक्षा जाँच
+        if (transcription.contains("emergency", ignoreCase = true)) {
             scope.launch {
-                _assistantOutput.emit(reply)
+                _assistantOutput.emit("EMERGENCY_ALERT_TRIGGERED")
+            }
+            return@launch
+        }
+
+        if (transcription.isNotBlank() && transcription != "[Transcribed local audio]") {
+            if (isAuthorized) {
+                val reply = llmEngine.generateResponse(transcription)
+                scope.launch {
+                    _assistantOutput.emit(reply)
+                }
             }
         }
     }
